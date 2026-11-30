@@ -89,20 +89,9 @@ class PG::ResultSet < ::DB::ResultSet
     end
   end
 
-  def read(type : T.class, &) : T forall T
+  def read(type : T.class, & : IO, Int32, Int32 -> T) : T forall T
     col_index = next_column_index
-    value = read { |io, bytesize, oid| yield io, bytesize, oid }
-    if value.is_a?(T)
-      value
-    else
-      raise DB::ColumnTypeMismatchError.new(
-        context: "#{self.class}#read",
-        column_index: col_index,
-        column_name: column_name(col_index),
-        column_type: value.class.to_s,
-        expected_type: T.to_s
-      )
-    end
+    read { |io, bytesize, oid| yield io, bytesize, oid }
   end
 
   def read(&)
