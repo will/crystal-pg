@@ -118,15 +118,17 @@ class PG::ResultSet < ::DB::ResultSet
     raise DB::ConnectionLost.new(statement.connection, cause: e)
   end
 
-  def read(t : Enum.class)
-    read do |io, bytesize, oid|
+  def read(t : Enum?.class)
+    enum_type = without_nil(t)
+
+    read t do |io, bytesize, oid|
       case oid
       when 21 # int2/smallint
-        t.from_value IO::ByteFormat::BigEndian.decode Int16, io
+        enum_type.from_value IO::ByteFormat::BigEndian.decode Int16, io
       when 23 # int4/integer
-        t.from_value IO::ByteFormat::BigEndian.decode Int32, io
+        enum_type.from_value IO::ByteFormat::BigEndian.decode Int32, io
       when 20 # int8/bigint
-        t.from_value IO::ByteFormat::BigEndian.decode Int64, io
+        enum_type.from_value IO::ByteFormat::BigEndian.decode Int64, io
       else # text, bytea, or custom Postgres ENUM type
         # Postgres defaults to 63 bytes as the max ENUM name size, so we use a
         # stack-allocated buffer for those as an optimization. If you've got ENUM
@@ -145,7 +147,7 @@ class PG::ResultSet < ::DB::ResultSet
         # TODO: Remove the StringPool when we drop support for Crystal < 1.23
         # and just parse the enum from the slice directly.
         # See https://github.com/crystal-lang/crystal/pull/17175
-        t.parse string_pool.get(bytes)
+        enum_type.parse string_pool.get(bytes)
       end
     end
   end
@@ -236,6 +238,10 @@ class PG::ResultSet < ::DB::ResultSet
     @column_index += 1
   rescue e : IO::Error
     raise DB::ConnectionLost.new(statement.connection, cause: e)
+  end
+
+  private def without_nil(t : T?.class) forall T
+    T
   end
 
   protected def do_close

@@ -34,6 +34,28 @@ describe PG::ResultSet do
       end
     end
   end
+
+  it "can read enums" do
+    type = "temp_type_pg_shard_#{Random::Secure.hex}"
+    PG_DB.exec "CREATE TYPE #{type} AS ENUM ('open', 'closed')"
+
+    begin
+      PG_DB.query_each "SELECT 'open'::#{type} AS open, 'closed'::#{type} AS closed, null::#{type} AS missing" do |rs|
+        rs.read(ResultSetSpec::Status).open?.should be_true
+        rs.read(ResultSetSpec::Status?).try(&.closed?).should be_true
+        rs.read(ResultSetSpec::Status?).should be_nil
+      end
+    ensure
+      PG_DB.exec "DROP TYPE IF EXISTS #{type}"
+    end
+  end
+end
+
+private module ResultSetSpec
+  enum Status
+    Open
+    Closed
+  end
 end
 
 private def read_i32(io : IO) : Int32
