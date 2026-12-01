@@ -162,25 +162,21 @@ class PG::ResultSet < ::DB::ResultSet
     end
   end
 
-  def read(t : String.class) : String
-    value = read(String | Slice(UInt8))
-
-    case value
-    when Slice(UInt8)
-      String.new(value)
-    else
-      value
-    end
-  end
-
   def read(t : String?.class) : String?
-    value = read(String | Slice(UInt8) | Nil)
-
-    case value
-    when Slice(UInt8)
-      String.new(value)
-    else
-      value
+    read t do |io, bytesize, oid|
+      case decoder = Decoders.from_oid(oid)
+      when Decoders::StringDecoder, Decoders::ByteaDecoder
+        Decoders::StringDecoder.new.decode(io, bytesize, oid)
+      else
+        index = next_column_index
+        raise DB::ColumnTypeMismatchError.new(
+          context: "#{self.class}#read",
+          column_index: index,
+          column_name: column_name(index),
+          column_type: decoder.type.to_s,
+          expected_type: t.to_s
+        )
+      end
     end
   end
 
