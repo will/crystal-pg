@@ -89,16 +89,26 @@ class PG::ResultSet < ::DB::ResultSet
     end
   end
 
-  def read(type : T.class, & : IO, Int32, Int32 -> T) : T forall T
-    col_index = next_column_index
-    read { |io, bytesize, oid| yield io, bytesize, oid }
+  def read(& : Buffer, Int32, Int32 -> T) : T forall T
+    read(T) { |io, bytesize, oid| yield io, bytesize, oid }
   end
 
-  def read(&)
+  def read(type : T.class, & : Buffer, Int32, Int32 -> T) : T forall T
     col_bytesize = conn.read_i32
     if col_bytesize == -1
+      index = next_column_index
       @column_index += 1
-      return nil
+      {% if T.nilable? %}
+        return nil
+      {% else %}
+        raise DB::ColumnTypeMismatchError.new(
+          context: "#{self.class}#read",
+          column_index: index,
+          column_name: column_name(index),
+          column_type: "Nil",
+          expected_type: T.to_s
+        )
+      {% end %}
     end
 
     safe_read(col_bytesize) do |io|
