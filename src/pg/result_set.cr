@@ -132,6 +132,9 @@ class PG::ResultSet < ::DB::ResultSet
         end
 
         io.read_fully bytes
+        # TODO: Remove the StringPool when we drop support for Crystal < 1.23
+        # and just parse the enum from the slice directly.
+        # See https://github.com/crystal-lang/crystal/pull/17175
         t.parse string_pool.get(bytes)
       end
     end
