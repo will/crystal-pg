@@ -100,6 +100,8 @@ class PG::ResultSet < ::DB::ResultSet
       @column_index += 1
       {% if T.nilable? %}
         return nil
+      {% elsif T < Enum && T.annotation(Flags) %}
+        return T::None
       {% else %}
         raise DB::ColumnTypeMismatchError.new(
           context: "#{self.class}#read",

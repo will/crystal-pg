@@ -557,19 +557,79 @@ module PG
           # but still works.
           #
           # See https://www.postgresql.org/docs/current/datatype-enum.html#DATATYPE-ENUM-IMPLEMENTATION-DETAILS
-          if bytesize <= 64
-            buffer = uninitialized UInt8[64]
-            bytes = buffer.to_slice[0, bytesize]
-          else
-            bytes = Bytes.new(bytesize)
+          buffer = uninitialized UInt8[64]
+
+          {% if E.annotation(Flags) %}
+            if bytesize == -1
+              return E::None
+            elsif bytesize >= 4
+              prefix = buffer.to_slice[0, 4]
+              io.read_fully prefix
+              # If it's encoded as an array, we parse each label, and pack them
+              # all into a single instance. The way we detect that it's an array
+              # is that the first byte is 0. It could *technically* not be 0 as
+              # an array, but since the first byte in Postgres's array encoding
+              # is the 32-bit dimension count, the array would have to be more
+              # than 16.7M arrays deep. Not an array containing 16.7M arrays,
+              # which would be tragic for different reasons, but the kind of
+              # nesting that would overflow your stack to traverse. Maybe there
+              # are reasons to nest arrays that deep and maybe even reasons to
+              # store it in Postgres (though doubtful), but you wouldn't also
+              # try to decode that as a `Flags` enums. We can only get flags
+              # from a linear array.
+              if prefix[0] == 0
+                dimensions = IO::ByteFormat::NetworkEndian.decode(Int32, prefix)
+                return decode_flags(io, dimensions, buffer.to_slice)
+              end
+
+              return parse_label(io, bytesize, buffer.to_slice, already_read: 4)
+            end
+          {% end %}
+
+          parse_label(io, bytesize, buffer.to_slice)
+        end
+      end
+
+      # Stream the rest of an array from `io`, combining each label into a
+      # single flags value.
+      private def decode_flags(io, dimensions : Int32, buffer : Bytes) : E
+        value = E::None
+        return value if dimensions == 0
+
+        if dimensions != 1
+          raise PG::RuntimeError.new("Can't read a #{dimensions}-dimensional array as #{E}")
+        end
+
+        Decoders.read_i32(io) # has-null flag (NULLs are rejected per element)
+        Decoders.read_i32(io) # element oid
+        length = Decoders.read_i32(io)
+        Decoders.read_i32(io) # lower bound
+
+        length.times do
+          element_size = Decoders.read_i32(io)
+          if element_size == -1
+            raise PG::RuntimeError.new("unexpected NULL, expecting to read #{E}")
           end
 
-          io.read_fully bytes
-          # TODO: Remove the StringPool when we drop support for Crystal < 1.23
-          # and just parse the enum from the slice directly.
-          # See https://github.com/crystal-lang/crystal/pull/17175
-          E.parse @string_pool.get(bytes)
+          value |= parse_label(io, element_size, buffer)
         end
+
+        value
+      end
+
+      private def parse_label(io, bytesize : Int32, buffer : Bytes, already_read : Int32 = 0) : E
+        if bytesize <= buffer.size
+          bytes = buffer[0, bytesize]
+        else
+          bytes = Bytes.new(bytesize)
+          buffer[0, already_read].copy_to bytes
+        end
+        io.read_fully bytes[already_read..]
+
+        # TODO: Remove the StringPool when we drop support for Crystal < 1.23
+        # and just parse the enum from the slice directly.
+        # See https://github.com/crystal-lang/crystal/pull/17175
+        E.parse @string_pool.get(bytes)
       end
 
       getter oids : Array(Int32) { [] of Int32 }
