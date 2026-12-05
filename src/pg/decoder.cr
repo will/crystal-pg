@@ -30,6 +30,10 @@ module PG
       abstract def oids : Array(Int32)
       abstract def type
 
+      def accepts_oid?(oid : Int32) : Bool
+        oids.includes?(oid)
+      end
+
       macro def_oids(oids)
         OIDS = {{oids}}
 
@@ -518,6 +522,57 @@ module PG
       def type
         PG::Numeric
       end
+    end
+
+    struct EnumDecoder(E)
+      def initialize(type : E.class, @string_pool : StringPool = StringPool.new)
+      end
+
+      def accepts_oid?(oid : Int32) : Bool
+        # FIXME: This may be hard to enforce. We can decode from 3 distinct int
+        # types, `text`, or `bytea` which have static oids and are easy to
+        # enforce, but we also decode from custom Postgres types whose ids are
+        # completely arbitrary. So I'm not sure the best way to enforce this,
+        # and right now we'll just always accept whatever gets thrown at us and
+        # raise an exception if we *can't* decode it.
+        true
+      end
+
+      def type
+        E
+      end
+
+      def decode(io, bytesize, oid) : E
+        case oid
+        when 21 # int2/smallint
+          E.from_value io.read_bytes(Int16, IO::ByteFormat::NetworkEndian)
+        when 23 # int4/integer
+          E.from_value io.read_bytes(Int32, IO::ByteFormat::NetworkEndian)
+        when 20 # int8/bigint
+          E.from_value io.read_bytes(Int64, IO::ByteFormat::NetworkEndian)
+        else # text, bytea, or custom Postgres ENUM type
+          # Postgres defaults to 63 bytes as the max ENUM name size, so we use a
+          # stack-allocated buffer for those as an optimization. If you've got ENUM
+          # names longer than that, we use a heap-allocated buffer, which is slower
+          # but still works.
+          #
+          # See https://www.postgresql.org/docs/current/datatype-enum.html#DATATYPE-ENUM-IMPLEMENTATION-DETAILS
+          if bytesize <= 64
+            buffer = uninitialized UInt8[64]
+            bytes = buffer.to_slice[0, bytesize]
+          else
+            bytes = Bytes.new(bytesize)
+          end
+
+          io.read_fully bytes
+          # TODO: Remove the StringPool when we drop support for Crystal < 1.23
+          # and just parse the enum from the slice directly.
+          # See https://github.com/crystal-lang/crystal/pull/17175
+          E.parse @string_pool.get(bytes)
+        end
+      end
+
+      getter oids : Array(Int32) { [] of Int32 }
     end
 
     @@decoders = Hash(Int32, PG::Decoders::Decoder).new(ByteaDecoder.new)

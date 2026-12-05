@@ -1,3 +1,5 @@
+require "string_pool"
+
 # Remove this monkeypatch when we want to drop support for Crystal < 1.0
 # Crystal versions above 1.0 should have this already, added in this pr:
 # https://github.com/crystal-lang/crystal/pull/10520
@@ -9,6 +11,7 @@
 
 class PG::ResultSet < ::DB::ResultSet
   getter rows_affected
+  private getter string_pool : StringPool { StringPool.new }
 
   def initialize(statement, @fields : Array(PQ::Field)?)
     super(statement)
@@ -81,17 +84,46 @@ class PG::ResultSet < ::DB::ResultSet
   end
 
   def read
+    read do |io, col_bytesize|
+      decoder.decode(io, col_bytesize, oid)
+    end
+  end
+
+  def read(& : Buffer, Int32, Int32 -> T) : T forall T
+    read(T) { |io, bytesize, oid| yield io, bytesize, oid }
+  end
+
+  def read(type : T.class, & : Buffer, Int32, Int32 -> T) : T forall T
     col_bytesize = conn.read_i32
     if col_bytesize == -1
+      index = next_column_index
       @column_index += 1
-      return nil
+      {% if T.nilable? %}
+        return nil
+      {% else %}
+        raise DB::ColumnTypeMismatchError.new(
+          context: "#{self.class}#read",
+          column_index: index,
+          column_name: column_name(index),
+          column_type: "Nil",
+          expected_type: T.to_s
+        )
+      {% end %}
     end
 
     safe_read(col_bytesize) do |io|
-      decoder.decode(io, col_bytesize, oid)
+      yield io, col_bytesize, oid
     end
   rescue e : IO::Error
     raise DB::ConnectionLost.new(statement.connection, cause: e)
+  end
+
+  def read(t : Enum?.class)
+    decoder = Decoders::EnumDecoder.new(without_nil(t), string_pool)
+
+    read t do |io, bytesize, oid|
+      decoder.decode(io, bytesize, oid)
+    end
   end
 
   def read(t : Array(T).class) : Array(T) forall T
@@ -106,25 +138,21 @@ class PG::ResultSet < ::DB::ResultSet
     end
   end
 
-  def read(t : String.class) : String
-    value = read(String | Slice(UInt8))
-
-    case value
-    when Slice(UInt8)
-      String.new(value)
-    else
-      value
-    end
-  end
-
   def read(t : String?.class) : String?
-    value = read(String | Slice(UInt8) | Nil)
-
-    case value
-    when Slice(UInt8)
-      String.new(value)
-    else
-      value
+    read t do |io, bytesize, oid|
+      case decoder = Decoders.from_oid(oid)
+      when Decoders::StringDecoder, Decoders::ByteaDecoder
+        Decoders::StringDecoder.new.decode(io, bytesize, oid)
+      else
+        index = next_column_index
+        raise DB::ColumnTypeMismatchError.new(
+          context: "#{self.class}#read",
+          column_index: index,
+          column_name: column_name(index),
+          column_type: decoder.type.to_s,
+          expected_type: t.to_s
+        )
+      end
     end
   end
 
@@ -184,6 +212,10 @@ class PG::ResultSet < ::DB::ResultSet
     @column_index += 1
   rescue e : IO::Error
     raise DB::ConnectionLost.new(statement.connection, cause: e)
+  end
+
+  private def without_nil(t : T?.class) forall T
+    T
   end
 
   protected def do_close
