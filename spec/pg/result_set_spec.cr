@@ -161,7 +161,7 @@ describe PG::ResultSet do
         'delete',
         'watch',
         'scale',
-        'list',
+        'list'
       )
       SQL
 
