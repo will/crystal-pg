@@ -146,6 +146,7 @@ describe PG::ResultSet do
       check_flags_enum "'{read,create,update}'", array_type, ResultSetSpec::Permissions[Read, Create, Update]
       check_flags_enum "'{read,create,update,delete,watch,scale,list,really_long_enum_member_name_to_test_larger_buffers}'", array_type, ResultSetSpec::Permissions::All
       check_flags_enum "'{}'", array_type, ResultSetSpec::Permissions::None
+      check_flags_enum "NULL", array_type, ResultSetSpec::Permissions::None
     ensure
       PG_DB.exec "DROP TYPE IF EXISTS #{type}"
     end
