@@ -50,6 +50,58 @@ describe PG::ResultSet do
       PG_DB.exec "DROP TYPE IF EXISTS #{type}"
     end
   end
+
+  it "can read arrays of enums from Postgres enums, strings, ints, and nulls" do
+    type = "temp_type_pg_shard_#{Random::Secure.hex}"
+    PG_DB.exec "CREATE TYPE #{type} AS ENUM ('open', 'closed')"
+
+    begin
+      PG_DB.query_each <<-SQL do |rs|
+        SELECT
+          '{open,closed}'::#{type}[] AS statuses,
+          '{closed,NULL}'::#{type}[] AS with_null,
+          array[1, 0] AS numbers,
+          array['closed', 'open'] AS strings,
+          '{}'::#{type}[] AS empty,
+          array[
+            array['open'],
+            array['closed']
+          ]::#{type}[] AS nested,
+          null::#{type}[] AS missing,
+          '{NULL}'::#{type}[] AS unexpected_null
+        SQL
+
+        #  '{open,closed}'
+        statuses = rs.read(Array(ResultSetSpec::Status))
+        # Making sure we're not getting back an array containing nilable types
+        statuses.should be_a Array(ResultSetSpec::Status)
+        typeof(statuses).should eq Array(ResultSetSpec::Status)
+        statuses.should eq [ResultSetSpec::Status::Open, ResultSetSpec::Status::Closed]
+        # '{closed,NULL}'
+        rs.read(Array(ResultSetSpec::Status?)).should eq [ResultSetSpec::Status::Closed, nil]
+        # array[1, 0]
+        rs.read(Array(ResultSetSpec::Status)).should eq [ResultSetSpec::Status::Closed, ResultSetSpec::Status::Open]
+        # array['closed', 'open']
+        rs.read(Array(ResultSetSpec::Status)).should eq [ResultSetSpec::Status::Closed, ResultSetSpec::Status::Open]
+        # '{}'
+        rs.read(Array(ResultSetSpec::Status)).should eq [] of ResultSetSpec::Status
+        # array[array['open'],array['closed']]
+        rs.read(Array(Array(ResultSetSpec::Status))).should eq [
+          [ResultSetSpec::Status::Open],
+          [ResultSetSpec::Status::Closed],
+        ]
+        # null
+        rs.read(Array(ResultSetSpec::Status)?).should be_nil
+
+        # '{NULL}'
+        expect_raises PG::RuntimeError, /unexpected NULL/ do
+          rs.read(Array(ResultSetSpec::Status))
+        end
+      end
+    ensure
+      PG_DB.exec "DROP TYPE IF EXISTS #{type}"
+    end
+  end
 end
 
 private module ResultSetSpec

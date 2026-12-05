@@ -119,36 +119,10 @@ class PG::ResultSet < ::DB::ResultSet
   end
 
   def read(t : Enum?.class)
-    enum_type = without_nil(t)
+    decoder = Decoders::EnumDecoder.new(without_nil(t), string_pool)
 
     read t do |io, bytesize, oid|
-      case oid
-      when 21 # int2/smallint
-        enum_type.from_value IO::ByteFormat::BigEndian.decode Int16, io
-      when 23 # int4/integer
-        enum_type.from_value IO::ByteFormat::BigEndian.decode Int32, io
-      when 20 # int8/bigint
-        enum_type.from_value IO::ByteFormat::BigEndian.decode Int64, io
-      else # text, bytea, or custom Postgres ENUM type
-        # Postgres defaults to 63 bytes as the max ENUM name size, so we use a
-        # stack-allocated buffer for those as an optimization. If you've got ENUM
-        # names longer than that, we use a heap-allocated buffer, which is slower
-        # but still works.
-        #
-        # See https://www.postgresql.org/docs/current/datatype-enum.html#DATATYPE-ENUM-IMPLEMENTATION-DETAILS
-        if bytesize <= 64
-          buffer = uninitialized UInt8[64]
-          bytes = buffer.to_slice[0, bytesize]
-        else
-          bytes = Bytes.new(bytesize)
-        end
-
-        io.read_fully bytes
-        # TODO: Remove the StringPool when we drop support for Crystal < 1.23
-        # and just parse the enum from the slice directly.
-        # See https://github.com/crystal-lang/crystal/pull/17175
-        enum_type.parse string_pool.get(bytes)
-      end
+      decoder.decode(io, bytesize, oid)
     end
   end
 
