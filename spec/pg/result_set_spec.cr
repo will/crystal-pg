@@ -54,124 +54,77 @@ describe PG::ResultSet do
     end
   end
 
-  it "can read enums" do
-    type = "temp_type_pg_shard_#{Random::Secure.hex}"
-    PG_DB.exec "CREATE TYPE #{type} AS ENUM ('open', 'closed')"
+  describe "reading Postgres enums" do
+    status = "temp_type_pg_shard_#{Random::Secure.hex}"
+    before_all { PG_DB.exec "CREATE TYPE #{status} AS ENUM ('open', 'closed')" }
+    after_all { PG_DB.exec "DROP TYPE IF EXISTS #{status}" }
 
-    begin
-      PG_DB.query_each "SELECT 'open'::#{type} AS open, 'closed'::#{type} AS closed, 0 AS number, null::#{type} AS missing" do |rs|
-        rs.read(ResultSetSpec::Status).open?.should be_true
-        rs.read(ResultSetSpec::Status?).try(&.closed?).should be_true
-        rs.read(ResultSetSpec::Status).open?.should be_true # returned as an int
-        rs.read(ResultSetSpec::Status?).should be_nil
+    check_enum "'open'", status, :open
+    check_enum "'closed'", status, :closed, as: ResultSetSpec::Status?
+    check_enum "0", "int4", :open
+    check_enum "null", status, nil, as: ResultSetSpec::Status?
+  end
+
+  describe "reading arrays of Crystal enums from Postgres enums, strings, ints, and nulls" do
+    status = "temp_type_pg_shard_#{Random::Secure.hex}"
+    status_array = "#{status}[]"
+    before_all { PG_DB.exec "CREATE TYPE #{status} AS ENUM ('open', 'closed')" }
+    after_all { PG_DB.exec "DROP TYPE IF EXISTS #{status}" }
+
+    check_enum "'{open,closed}'", status_array, statuses(:open, :closed)
+    check_enum "'{closed,NULL}'", status_array, statuses(:closed, nil)
+    check_enum "'{1,0}'", "int4[]", statuses(:closed, :open)
+    check_enum "'{open,closed}'", "text[]", statuses(:open, :closed)
+    check_enum "'{}'", status_array, statuses
+    check_enum "array[array['open'],array['closed']]", status_array, [
+      statuses(:open),
+      statuses(:closed),
+    ]
+    check_enum "null", status_array, nil, as: Array(ResultSetSpec::Status)?
+
+    it "raises an error on NULL when expecting an enum array" do
+      expect_raises PG::RuntimeError, /unexpected NULL/ do
+        PG_DB.query_one "SELECT '{NULL}'::#{status_array}",
+          as: Array(ResultSetSpec::Status)
       end
-    ensure
-      PG_DB.exec "DROP TYPE IF EXISTS #{type}"
     end
   end
 
-  it "can read arrays of enums from Postgres enums, strings, ints, and nulls" do
-    type = "temp_type_pg_shard_#{Random::Secure.hex}"
-    PG_DB.exec "CREATE TYPE #{type} AS ENUM ('open', 'closed')"
-
-    begin
-      PG_DB.query_each <<-SQL do |rs|
-        SELECT
-          '{open,closed}'::#{type}[] AS statuses,
-          '{closed,NULL}'::#{type}[] AS with_null,
-          array[1, 0] AS numbers,
-          array['closed', 'open'] AS strings,
-          '{}'::#{type}[] AS empty,
-          array[
-            array['open'],
-            array['closed']
-          ]::#{type}[] AS nested,
-          null::#{type}[] AS missing,
-          '{NULL}'::#{type}[] AS unexpected_null
+  describe "decoding Postgres enum arrays into Crystal @[Flags] enums" do
+    permissions = "temp_type_pg_shard_#{Random::Secure.hex}"
+    permissions_array = "#{permissions}[]"
+    before_all do
+      PG_DB.exec <<-SQL
+        CREATE TYPE #{permissions} AS ENUM (
+          'read',
+          'create',
+          'update',
+          'delete',
+          'watch',
+          'scale',
+          'list',
+          -- 51 bytes for this one pushes us past 64 bytes when multiple are in
+          -- the array. Unfortunately, we can't push past 64 for a *single* member
+          -- because that requires a custom-compiled Postgres DB.
+          'really_long_enum_member_name_to_test_larger_buffers'
+        )
         SQL
-        #  '{open,closed}'
-        statuses = rs.read(Array(ResultSetSpec::Status))
-        # Making sure we're not getting back an array containing nilable types
-        statuses.should be_a Array(ResultSetSpec::Status)
-        typeof(statuses).should eq Array(ResultSetSpec::Status)
-        statuses.should eq [ResultSetSpec::Status::Open, ResultSetSpec::Status::Closed]
-        # '{closed,NULL}'
-        rs.read(Array(ResultSetSpec::Status?)).should eq [ResultSetSpec::Status::Closed, nil]
-        # array[1, 0]
-        rs.read(Array(ResultSetSpec::Status)).should eq [ResultSetSpec::Status::Closed, ResultSetSpec::Status::Open]
-        # array['closed', 'open']
-        rs.read(Array(ResultSetSpec::Status)).should eq [ResultSetSpec::Status::Closed, ResultSetSpec::Status::Open]
-        # '{}'
-        rs.read(Array(ResultSetSpec::Status)).should eq [] of ResultSetSpec::Status
-        # array[array['open'],array['closed']]
-        rs.read(Array(Array(ResultSetSpec::Status))).should eq [
-          [ResultSetSpec::Status::Open],
-          [ResultSetSpec::Status::Closed],
-        ]
-        # null
-        rs.read(Array(ResultSetSpec::Status)?).should be_nil
-
-        # '{NULL}'
-        expect_raises PG::RuntimeError, /unexpected NULL/ do
-          rs.read(Array(ResultSetSpec::Status))
-        end
-      end
-    ensure
-      PG_DB.exec "DROP TYPE IF EXISTS #{type}"
     end
-  end
-
-  it "can decode Postgres enum arrays into Crystal @[Flags] enums" do
-    type = "temp_type_pg_shard_#{Random::Secure.hex}"
-    array_type = "#{type}[]"
-    PG_DB.exec <<-SQL
-      CREATE TYPE #{type} AS ENUM (
-        'read',
-        'create',
-        'update',
-        'delete',
-        'watch',
-        'scale',
-        'list',
-        -- 51 bytes for this one pushes us past 64 bytes when multiple are in
-        -- the array. Unfortunately, we can't push past 64 for a *single* member
-        -- because that requires a custom-compiled Postgres DB.
-        'really_long_enum_member_name_to_test_larger_buffers'
-      )
-      SQL
-
-    begin
-      check_flags_enum "'{read}'", array_type, :read
-      check_flags_enum "'{read,update}'", array_type, ResultSetSpec::Permissions[Read, Update]
-      check_flags_enum "'{read,create,update}'", array_type, ResultSetSpec::Permissions[Read, Create, Update]
-      check_flags_enum "'{read,create,update,delete,watch,scale,list,really_long_enum_member_name_to_test_larger_buffers}'", array_type, :all
-      check_flags_enum "'{}'", array_type, :none
-      check_flags_enum "NULL", array_type, :none
-    ensure
-      PG_DB.exec "DROP TYPE IF EXISTS #{type}"
+    after_all do
+      PG_DB.exec "DROP TYPE IF EXISTS #{permissions}"
     end
-  end
 
-  it "can decode single Postgres enum values into Crystal @[Flags] enums" do
-    type = "temp_type_pg_shard_#{Random::Secure.hex}"
-    PG_DB.exec <<-SQL
-      CREATE TYPE #{type} AS ENUM (
-        'read',
-        'create',
-        'update',
-        'delete',
-        'watch',
-        'scale',
-        'list'
-      )
-      SQL
+    check_enum "'{read}'", permissions_array, :read
+    check_enum "'{read,update}'", permissions_array, ResultSetSpec::Permissions[Read, Update]
+    check_enum "'{read,create,update}'", permissions_array, ResultSetSpec::Permissions[Read, Create, Update]
+    check_enum "'{read,create,update,delete,watch,scale,list,really_long_enum_member_name_to_test_larger_buffers}'", permissions_array, :all
+    check_enum "'{}'", permissions_array, :none
+    check_enum "NULL", permissions_array, :none
+    check_enum "NULL", permissions_array, nil, as: ResultSetSpec::Permissions?
 
-    begin
-      check_flags_enum "'read'", type, :read
-      check_flags_enum "null", type, :none
-    ensure
-      PG_DB.exec "DROP TYPE IF EXISTS #{type}"
-    end
+    check_enum "'read'", permissions, :read
+    check_enum "null", permissions, :none
+    check_enum "null", permissions, nil, as: ResultSetSpec::Permissions?
   end
 end
 
@@ -179,9 +132,35 @@ private def read_i32(io : IO) : Int32
   io.read_bytes Int32, IO::ByteFormat::BigEndian
 end
 
-private def check_flags_enum(literal : String, type : String, value : ResultSetSpec::Permissions)
-  PG_DB.query_each "SELECT #{literal}::#{type}" do |rs|
-    result = rs.read typeof(value)
-    result.should eq value
+private alias EnumExampleValues = Union(
+  ResultSetSpec::Permissions,
+  ResultSetSpec::Status,
+  Array(ResultSetSpec::Status?),
+  Array(Array(ResultSetSpec::Status?)),
+  Nil,
+)
+
+private def check_enum(
+  literal : String,
+  type : String,
+  value : EnumExampleValues,
+  as crystal_type : EnumExampleValues.class = typeof(value),
+  file = __FILE__,
+  line = __LINE__,
+)
+  it "reads `#{literal}::#{type}` as #{value.inspect}", file: file, line: line do
+    PG_DB.query_each "SELECT #{literal}::#{type}" do |rs|
+      result = rs.read crystal_type
+      result.should eq value
+      typeof(result).should eq crystal_type
+    end
   end
+end
+
+private def statuses
+  [] of ResultSetSpec::Status
+end
+
+private def statuses(*statuses : ResultSetSpec::Status?)
+  statuses.to_a
 end
