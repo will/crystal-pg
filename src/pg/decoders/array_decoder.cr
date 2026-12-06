@@ -1,3 +1,4 @@
+require "string_pool"
 require "../numeric"
 
 module PG
@@ -70,7 +71,7 @@ module PG
       header = decode_array_header(io)
 
       decoder = array_decoder(T)
-      unless decoder.oids.includes?(header.oid)
+      unless decoder.accepts_oid?(header.oid)
         correct_decoder = Decoders.from_oid(header.oid)
 
         raise PG::RuntimeError.new("Can't read column of type Array(#{correct_decoder.type}) as Array(#{flatten_type(T)})")
@@ -118,6 +119,10 @@ module PG
         {{type}}Decoder.new
       end
     {% end %}
+
+    def self.array_decoder(t : Enum?.class)
+      EnumDecoder.new(flatten_type(t))
+    end
 
     def self.flatten_type(t : Array(T).class) forall T
       flatten_type(T)
