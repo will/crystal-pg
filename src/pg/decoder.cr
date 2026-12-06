@@ -524,8 +524,8 @@ module PG
       end
     end
 
-    struct EnumDecoder(E)
-      def initialize(type : E.class, @string_pool : StringPool = StringPool.new)
+    struct EnumDecoder(T)
+      def initialize(type : T.class, @string_pool : StringPool = StringPool.new)
       end
 
       def accepts_oid?(oid : Int32) : Bool
@@ -539,17 +539,17 @@ module PG
       end
 
       def type
-        E
+        T
       end
 
-      def decode(io, bytesize, oid) : E
+      def decode(io, bytesize, oid) : T
         case oid
         when 21 # int2/smallint
-          E.from_value io.read_bytes(Int16, IO::ByteFormat::NetworkEndian)
+          T.from_value io.read_bytes(Int16, IO::ByteFormat::NetworkEndian)
         when 23 # int4/integer
-          E.from_value io.read_bytes(Int32, IO::ByteFormat::NetworkEndian)
+          T.from_value io.read_bytes(Int32, IO::ByteFormat::NetworkEndian)
         when 20 # int8/bigint
-          E.from_value io.read_bytes(Int64, IO::ByteFormat::NetworkEndian)
+          T.from_value io.read_bytes(Int64, IO::ByteFormat::NetworkEndian)
         else # text, bytea, or custom Postgres ENUM type
           # Postgres defaults to 63 bytes as the max ENUM name size, so we use a
           # stack-allocated buffer for those as an optimization. If you've got ENUM
@@ -559,9 +559,9 @@ module PG
           # See https://www.postgresql.org/docs/current/datatype-enum.html#DATATYPE-ENUM-IMPLEMENTATION-DETAILS
           buffer = uninitialized UInt8[64]
 
-          {% if E.annotation(Flags) %}
+          {% if T.annotation(Flags) %}
             if bytesize == -1
-              return E::None
+              return T::None
             elsif bytesize >= 4
               prefix = buffer.to_slice[0, 4]
               io.read_fully prefix
@@ -592,12 +592,12 @@ module PG
 
       # Stream the rest of an array from `io`, combining each label into a
       # single flags value.
-      private def decode_flags(io, dimensions : Int32, buffer : Bytes) : E
-        value = E::None
+      private def decode_flags(io, dimensions : Int32, buffer : Bytes) : T
+        value = T::None
         return value if dimensions == 0
 
         if dimensions != 1
-          raise PG::RuntimeError.new("Can't read a #{dimensions}-dimensional array as #{E}")
+          raise PG::RuntimeError.new("Can't read a #{dimensions}-dimensional array as #{T}")
         end
 
         Decoders.read_i32(io) # has-null flag (NULLs are rejected per element)
@@ -608,7 +608,7 @@ module PG
         length.times do
           element_size = Decoders.read_i32(io)
           if element_size == -1
-            raise PG::RuntimeError.new("unexpected NULL, expecting to read #{E}")
+            raise PG::RuntimeError.new("unexpected NULL, expecting to read #{T}")
           end
 
           value |= parse_label(io, element_size, buffer)
@@ -617,7 +617,7 @@ module PG
         value
       end
 
-      private def parse_label(io, bytesize : Int32, buffer : Bytes, already_read : Int32 = 0) : E
+      private def parse_label(io, bytesize : Int32, buffer : Bytes, already_read : Int32 = 0) : T
         if bytesize <= buffer.size
           bytes = buffer[0, bytesize]
         else
@@ -629,7 +629,7 @@ module PG
         # TODO: Remove the StringPool when we drop support for Crystal < 1.23
         # and just parse the enum from the slice directly.
         # See https://github.com/crystal-lang/crystal/pull/17175
-        E.parse @string_pool.get(bytes)
+        T.parse @string_pool.get(bytes)
       end
 
       getter oids : Array(Int32) { [] of Int32 }
