@@ -141,12 +141,12 @@ describe PG::ResultSet do
       SQL
 
     begin
-      check_flags_enum "'{read,create}'", array_type, ResultSetSpec::Permissions[Read, Create]
+      check_flags_enum "'{read}'", array_type, :read
       check_flags_enum "'{read,update}'", array_type, ResultSetSpec::Permissions[Read, Update]
       check_flags_enum "'{read,create,update}'", array_type, ResultSetSpec::Permissions[Read, Create, Update]
-      check_flags_enum "'{read,create,update,delete,watch,scale,list,really_long_enum_member_name_to_test_larger_buffers}'", array_type, ResultSetSpec::Permissions::All
-      check_flags_enum "'{}'", array_type, ResultSetSpec::Permissions::None
-      check_flags_enum "NULL", array_type, ResultSetSpec::Permissions::None
+      check_flags_enum "'{read,create,update,delete,watch,scale,list,really_long_enum_member_name_to_test_larger_buffers}'", array_type, :all
+      check_flags_enum "'{}'", array_type, :none
+      check_flags_enum "NULL", array_type, :none
     ensure
       PG_DB.exec "DROP TYPE IF EXISTS #{type}"
     end
@@ -167,8 +167,8 @@ describe PG::ResultSet do
       SQL
 
     begin
-      check_flags_enum "'read'", type, ResultSetSpec::Permissions::Read
-      check_flags_enum "null", type, ResultSetSpec::Permissions::None
+      check_flags_enum "'read'", type, :read
+      check_flags_enum "null", type, :none
     ensure
       PG_DB.exec "DROP TYPE IF EXISTS #{type}"
     end
