@@ -282,5 +282,9 @@ module PQ
 
       io << '"'
     end
+
+    def self.encode_array(io, value : Time)
+      value.to_rfc3339 io, fraction_digits: 6
+    end
   end
 end

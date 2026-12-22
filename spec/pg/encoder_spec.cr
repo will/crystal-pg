@@ -45,6 +45,16 @@ describe PG::Driver, "encoder" do
   test_insert_and_read "text[]", ["baz, bar"]
   test_insert_and_read "text[]", ["foo}"]
 
+  test_insert_and_read "timestamp[]", [
+    Time.utc(2026, 11, 21, 11, 22, 33, nanosecond: 444_555_000),
+    Time.utc(2027, 12, 21, 12, 34, 56, nanosecond: 789_123_000),
+  ]
+  test_insert_and_read "timestamptz[]", [
+    Time.utc(2026, 11, 21, 11, 22, 33, nanosecond: 444_555_000),
+    Time.utc(2027, 12, 21, 12, 34, 56, nanosecond: 789_123_000),
+  ]
+
+
   test_insert_and_read "interval", PG::Interval.new
   test_insert_and_read "interval", PG::Interval.new(days: 400, microseconds: 5000000)
 
