@@ -312,6 +312,6 @@ private def wait_for(condition = "the block to return truthy", timeout : Time::S
     if Time.instant - start > 2.seconds
       raise "Timed out waiting for #{condition}"
     end
-    sleep 5.milliseconds
+    sleep 1.milliseconds
   end
 end

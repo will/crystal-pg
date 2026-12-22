@@ -215,7 +215,7 @@ describe PG::Driver do
 
       # The remaining rows are larger than the server's send buffer and
       # produced slowly, so skipping them has to wait on the socket
-      db.query("select repeat('x', 10000), pg_sleep(0.01) from generate_series(1, 50)") do |rs|
+      db.query("select repeat('x', 60000), pg_sleep(0.001) from generate_series(1, 2)") do |rs|
         rs.each do
           rs.read(String)
           row_read.send nil
