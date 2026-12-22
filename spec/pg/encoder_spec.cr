@@ -54,7 +54,6 @@ describe PG::Driver, "encoder" do
     Time.utc(2027, 12, 21, 12, 34, 56, nanosecond: 789_123_000),
   ]
 
-
   test_insert_and_read "interval", PG::Interval.new
   test_insert_and_read "interval", PG::Interval.new(days: 400, microseconds: 5000000)
 
